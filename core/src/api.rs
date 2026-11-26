@@ -11,7 +11,7 @@ pub fn describe() -> Value {
                     and ready-made configure_decode arguments (scope_hint).",
         "endpoints": [
             {"method": "GET", "path": "/api", "desc": "this document"},
-            {"method": "GET", "path": "/api/status", "desc": "current mode, params, description, pins, expected bytes, scope_hint, frames_sent, last_error, wifi"},
+            {"method": "GET", "path": "/api/status", "desc": "current mode, params, description, pins, expected bytes, scope_hint, last_error, wifi, frames_sent (frames since the mode was set; parallel: clock cycles; pwm: always 0)"},
             {"method": "PUT", "path": "/api/mode", "body": {"mode": "uart", "params": {"baud": 9600}},
              "desc": "switch mode; omitted params use defaults; returns new status or 400 {error, field, allowed}"},
             {"method": "POST", "path": "/api/stop", "desc": "same as mode idle"},
