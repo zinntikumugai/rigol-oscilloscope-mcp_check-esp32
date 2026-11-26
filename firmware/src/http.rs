@@ -27,6 +27,11 @@ fn json(req: Req, status: u16, v: &impl serde::Serialize) -> Result<()> {
 }
 
 fn body(req: &mut Req) -> Result<Vec<u8>> {
+    // Non-simple content type forces a CORS preflight (which we never answer), so other web pages can't drive the device.
+    let ctype = req.connection().header("Content-Type").unwrap_or("");
+    if !ctype.starts_with("application/json") {
+        return Err(anyhow!("Content-Type must be application/json"));
+    }
     let len: usize = req.connection().header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
     if len > MAX_BODY {
         return Err(anyhow!("body too large ({len} > {MAX_BODY} bytes)"));

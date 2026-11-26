@@ -36,3 +36,7 @@ run = "espflash monitor"
 # bindgen (esp-idf-sys) needs Espressif's libclang. espup links it here on Linux/macOS;
 # on Windows espup sets LIBCLANG_PATH in the user environment itself.
 LIBCLANG_PATH = "{% if os() == 'windows' %}{{ get_env(name='LIBCLANG_PATH', default='') }}{% else %}{{ env.HOME }}/.espup/esp-clang{% endif %}"
+
+[tasks.smoke]
+description = "Smoke-test a running device over WiFi: mise run smoke -- http://<ip>"
+run = "python tools/smoke.py"
