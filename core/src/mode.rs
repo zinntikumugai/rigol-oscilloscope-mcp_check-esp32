@@ -254,8 +254,28 @@ impl Mode {
         }
     }
 
+    /// Approximate time one frame occupies the wire. Mode switches wait for the current frame,
+    /// so frames are capped at 1 s to keep switching responsive.
+    pub fn frame_us(&self) -> u64 {
+        let n = self.payload().len() as u64;
+        let us = |bits: u64, rate: u32| bits * 1_000_000 / u64::from(rate.max(1));
+        match self {
+            Mode::Uart(u) => us(n * (1 + u64::from(u.data_bits) + u64::from(u.parity != Parity::None) + u64::from(u.stop_bits)), u.baud),
+            Mode::Lin(l) => us(14 + (n + 3) * 10, l.baud),
+            Mode::I2c(i) => us((n + 1) * 9 + 2, i.freq_hz),
+            Mode::Spi(s) => us(n * 8, s.freq_hz),
+            Mode::Can(c) => us((47 + n * 8) * 6 / 5, c.bitrate), // +20% for bit stuffing
+            _ => 0,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), ApiError> {
         self.try_payload()?;
+        let us = self.frame_us();
+        if us > 1_000_000 {
+            return Err(ApiError::field("payload", format!("one frame would take {} ms on the wire", us / 1000),
+                "frames up to 1000 ms: shorten the payload or raise the bit rate"));
+        }
         match self {
             Mode::Idle => Ok(()),
             Mode::Pwm(p) => {
@@ -275,7 +295,8 @@ impl Mode {
                 range("interval_ms", i.interval_ms, 1, 10_000)
             }
             Mode::Spi(s) => {
-                range("freq_hz", s.freq_hz, 10_000, 10_000_000)?;
+                // ESP32-S3 SPI clock divider cannot go below ~78 kHz
+                range("freq_hz", s.freq_hz, 100_000, 10_000_000)?;
                 range("mode", s.mode.into(), 0, 3)?;
                 range("interval_ms", s.interval_ms, 1, 10_000)
             }
@@ -287,7 +308,8 @@ impl Mode {
                 range("interval_ms", c.interval_ms, 1, 10_000)
             }
             Mode::Lin(l) => {
-                range("baud", l.baud, 1_000, 20_000)?;
+                // rigol-oscilloscope-mcp configure_decode accepts LIN baud >= 2400
+                range("baud", l.baud, 2_400, 20_000)?;
                 range("id", l.id.into(), 0, 0x3F)?;
                 range("interval_ms", l.interval_ms, 1, 10_000)
             }
@@ -345,6 +367,28 @@ mod tests {
         assert!(m(r#"{"mode":"lin","params":{"id":64}}"#).is_err());
         assert!(m(r#"{"mode":"spi","params":{"mode":4}}"#).is_err());
         assert!(m(r#"{"mode":"uart","params":{"parity":"mark"}}"#).is_err());
+    }
+
+    #[test]
+    fn ranges_match_hardware_and_mcp_limits() {
+        // ESP32-S3 SPI divider bottoms out near 78 kHz
+        assert!(m(r#"{"mode":"spi","params":{"freq_hz":50000}}"#).is_err());
+        assert!(m(r#"{"mode":"spi","params":{"freq_hz":100000}}"#).is_ok());
+        // rigol-oscilloscope-mcp configure_decode requires LIN baud >= 2400
+        assert!(m(r#"{"mode":"lin","params":{"baud":2000}}"#).is_err());
+        assert!(m(r#"{"mode":"lin","params":{"baud":2400}}"#).is_ok());
+    }
+
+    #[test]
+    fn frames_longer_than_one_second_are_rejected() {
+        // 256 bytes 8N1 at 300 baud = 8.5 s: mode switches would lag that long
+        let long = format!(r#"{{"mode":"uart","params":{{"baud":300,"payload":"{}"}}}}"#, "x".repeat(256));
+        assert_eq!(m(&long).unwrap_err().field.as_deref(), Some("payload"));
+        let ok = format!(r#"{{"mode":"uart","params":{{"baud":300,"payload":"{}"}}}}"#, "x".repeat(20));
+        assert!(m(&ok).is_ok());
+        let i2c = format!(r#"{{"mode":"i2c","params":{{"freq_hz":1000,"payload":"{}"}}}}"#, "x".repeat(32));
+        assert!(m(&i2c).is_ok()); // 33 bytes * 9 bits / 1 kHz = 0.3 s
+        assert!(Mode::Uart(Uart::default()).frame_us() > 0);
     }
 
     #[test]

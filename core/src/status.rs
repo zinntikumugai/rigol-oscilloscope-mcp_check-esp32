@@ -18,6 +18,8 @@ pub struct Status {
     pub pins: Vec<Pin>,
     pub expected: Value,
     pub scope_hint: Value,
+    /// True once the generator has switched its drivers to this mode.
+    pub applied: bool,
     pub frames_sent: u64,
     /// Last generator error (driver init failure etc.); null when healthy.
     pub last_error: Option<String>,
@@ -27,16 +29,17 @@ pub struct Status {
 }
 
 impl Status {
-    pub fn new(mode: &Mode, frames_sent: u64, last_error: Option<String>, uptime_s: u64, wifi: WifiInfo) -> Self {
+    pub fn new(mode: &Mode, frames_sent: u64, last_error: Option<String>, applied: bool, uptime_s: u64, wifi: WifiInfo) -> Self {
         let tagged = serde_json::to_value(mode).unwrap_or(Value::Null);
         Self {
             mode: mode.name(),
-            running: *mode != Mode::Idle && last_error.is_none(),
+            running: applied && *mode != Mode::Idle && last_error.is_none(),
             params: tagged.get("params").cloned().unwrap_or(json!({})),
             description: describe(mode),
             pins: pins_for(mode),
             expected: expected(mode),
             scope_hint: scope_hint(mode),
+            applied,
             frames_sent,
             last_error,
             uptime_s,
@@ -80,25 +83,25 @@ pub fn describe(mode: &Mode) -> String {
         Mode::Idle => "No output. Signal pins are released (inputs with weak pull-up, read as high).".into(),
         Mode::Pwm(p) => format!("Square wave {} Hz, {}% duty on D0 (GPIO1).", p.freq_hz, p.duty_pct),
         Mode::Uart(u) => format!(
-            "UART {} baud {}{}{}, LSB first, idle high, TX on D1 (GPIO2). Sends {n} bytes every {} ms.",
+            "UART {} baud {}{}{}, LSB first, idle high, TX on D1 (GPIO2). Sends {n} bytes, then a {} ms gap.",
             u.baud, u.data_bits, parity_char(u.parity), u.stop_bits, u.interval_ms
         ),
         Mode::I2c(i) => format!(
             "I2C write to 7-bit address 0x{:02X} at {} Hz on SCL=D2 (GPIO4) / SDA=D3 (GPIO5), bit-banged: \
-             START, address byte 0x{:02X} (W), {n} data bytes, STOP every {} ms. No slave attached, so every ACK slot is NACK.",
+             START, address byte 0x{:02X} (W), {n} data bytes, STOP, then a {} ms gap. No slave attached, so every ACK slot is NACK.",
             i.address, i.freq_hz, i.address << 1, i.interval_ms
         ),
         Mode::Spi(s) => format!(
-            "SPI mode {} at {} Hz, MSB first, 8-bit words: CS=D6 (GPIO15) low, {n} bytes on MOSI=D5 (GPIO7), CS high; SCLK=D4 (GPIO6). Every {} ms.",
+            "SPI mode {} at {} Hz, MSB first, 8-bit words: CS=D6 (GPIO15) low, {n} bytes on MOSI=D5 (GPIO7), CS high; SCLK=D4 (GPIO6). Then a {} ms gap.",
             s.mode, s.freq_hz, s.interval_ms
         ),
         Mode::Can(c) => format!(
             "CAN 2.0{} data frame id 0x{:X}, DLC {n} at {} bit/s, logic-level TX on D7 (GPIO16), no transceiver \
-             (the controller reads its own TX back on the same pin). Sent without ACK (self-test mode) every {} ms.",
+             (the controller reads its own TX back on the same pin). Sent without ACK (self-test mode), then a {} ms gap.",
             if c.extended { "B extended" } else { "A standard" }, c.id, c.bitrate, c.interval_ms
         ),
         Mode::Lin(l) => format!(
-            "LIN {} baud on D1 (GPIO2), logic level, no transceiver: break, sync 0x55, PID 0x{:02X} (id 0x{:02X}), {n} data bytes, {} checksum. Every {} ms.",
+            "LIN {} baud on D1 (GPIO2), logic level, no transceiver: break, sync 0x55, PID 0x{:02X} (id 0x{:02X}), {n} data bytes, {} checksum (classic for ids 0x3C/0x3D), then a {} ms gap.",
             l.baud, lin::pid(l.id), l.id, if l.checksum == LinChecksum::Enhanced { "enhanced" } else { "classic" }, l.interval_ms
         ),
         Mode::Parallel(p) => format!(
@@ -121,10 +124,9 @@ pub fn expected(mode: &Mode) -> Value {
         Mode::Spi(_) => json!({"mosi_hex": hex(&b)}),
         Mode::Can(c) => json!({"id": format!("0x{:X}", c.id), "extended": c.extended, "dlc": b.len(), "data_hex": hex(&b), "ack": "missing (no other node)"}),
         Mode::Lin(l) => {
-            let pid = lin::pid(l.id);
-            let cs = lin::checksum((l.checksum == LinChecksum::Enhanced).then_some(pid), &b);
-            json!({"id": format!("0x{:02X}", l.id), "pid": format!("0x{pid:02X}"), "data_hex": hex(&b), "checksum": format!("0x{cs:02X}"),
-                   "frame_hex": format!("55 {pid:02X} {} {cs:02X}", hex(&b))})
+            let f = lin::frame(l.id, l.checksum == LinChecksum::Enhanced, &b);
+            json!({"id": format!("0x{:02X}", l.id), "pid": format!("0x{:02X}", f[1]), "data_hex": hex(&b),
+                   "checksum": format!("0x{:02X}", f[f.len() - 1]), "frame_hex": hex(&f)})
         }
         Mode::Parallel(_) => json!({"sequence": "00 01 02 ... FF, then repeats", "bit_order": "D8=bit0 .. D15=bit7"}),
     }
@@ -165,7 +167,7 @@ mod tests {
 
     #[test]
     fn idle_status() {
-        let s = Status::new(&Mode::Idle, 0, None, 5, wifi());
+        let s = Status::new(&Mode::Idle, 0, None, true, 5, wifi());
         assert_eq!(s.mode, "idle");
         assert!(!s.running);
         assert!(s.pins.is_empty());
@@ -175,7 +177,7 @@ mod tests {
     #[test]
     fn uart_status_matches_payload() {
         let m = Mode::from_json(br#"{"mode":"uart","params":{"baud":9600,"parity":"even"}}"#).unwrap();
-        let s = Status::new(&m, 42, None, 1, wifi());
+        let s = Status::new(&m, 42, None, true, 1, wifi());
         assert!(s.running);
         assert_eq!(s.frames_sent, 42);
         assert_eq!(s.params["baud"], 9600);
@@ -188,8 +190,15 @@ mod tests {
     }
 
     #[test]
+    fn not_running_until_generator_applied_mode() {
+        let s = Status::new(&Mode::Pwm(Pwm::default()), 0, None, false, 1, wifi());
+        assert!(!s.running);
+        assert!(!s.applied);
+    }
+
+    #[test]
     fn error_means_not_running() {
-        let s = Status::new(&Mode::Pwm(Pwm::default()), 0, Some("ledc init failed".into()), 1, wifi());
+        let s = Status::new(&Mode::Pwm(Pwm::default()), 0, Some("ledc init failed".into()), true, 1, wifi());
         assert!(!s.running);
     }
 

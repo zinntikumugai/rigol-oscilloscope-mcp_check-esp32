@@ -1,7 +1,9 @@
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
-# Generator runs on core 1; keep the interrupt watchdog from firing during bit-banged frames
+# 1 ms scheduler tick so interval_ms / slow parallel clocks are accurate (default 100 Hz = 10 ms steps)
+CONFIG_FREERTOS_HZ=1000
+# Generator busy-waits on core 1; don't let the task watchdog flag core 1's starved idle task
 CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
 # ESP32-S3-WROOM-1 has at least 4 MB flash; WiFi + HTTP does not fit the 1 MB default app slot
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y

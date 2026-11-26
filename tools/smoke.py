@@ -30,7 +30,7 @@ def main():
         code, st = call("PUT", "/api/mode", {"mode": mode})
         time.sleep(1.0)
         _, st = call("GET", "/api/status")
-        ok = code == 200 and st["mode"] == mode and st["last_error"] is None
+        ok = code == 200 and st["mode"] == mode and st["last_error"] is None and st.get("applied", True)
         # pwm runs in hardware and counts no frames; idle sends nothing
         if mode not in ("idle", "pwm"):
             ok = ok and st["frames_sent"] > 0

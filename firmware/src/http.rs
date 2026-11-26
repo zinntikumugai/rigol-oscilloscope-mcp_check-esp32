@@ -41,6 +41,14 @@ fn body(req: &mut Req) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// Waits (bounded) until the generator runs the new mode, so the returned status is truthful.
+fn wait_applied(state: &State, gen: u32) {
+    let start = Instant::now();
+    while !state.is_applied(gen) && start.elapsed() < Duration::from_millis(1500) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn reboot_soon() {
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_millis(500));
@@ -54,8 +62,8 @@ pub fn start(state: Arc<State>, wifi: WifiInfo, nvs: Arc<Mutex<EspNvs<NvsDefault
     let status = {
         let (state, wifi) = (state.clone(), wifi.clone());
         move || {
-            let (mode, err, frames) = state.snapshot();
-            Status::new(&mode, frames, err, boot.elapsed().as_secs(), wifi.clone())
+            let (mode, err, frames, applied) = state.snapshot();
+            Status::new(&mode, frames, err, applied, boot.elapsed().as_secs(), wifi.clone())
         }
     };
 
@@ -72,8 +80,9 @@ pub fn start(state: Arc<State>, wifi: WifiInfo, nvs: Arc<Mutex<EspNvs<NvsDefault
             let parsed = body(&mut req).map_err(|e| sigcore::ApiError::new(e.to_string())).and_then(|b| Mode::from_json(&b));
             match parsed {
                 Ok(m) => {
-                    state.set_mode(m);
-                    std::thread::sleep(Duration::from_millis(50)); // let the generator report driver init errors
+                    // The generator finishes its current frame (<= 1 s by validation) before switching.
+                    let gen = state.set_mode(m);
+                    wait_applied(&state, gen);
                     json(req, 200, &status())
                 }
                 Err(e) => json(req, 400, &e),
@@ -83,7 +92,8 @@ pub fn start(state: Arc<State>, wifi: WifiInfo, nvs: Arc<Mutex<EspNvs<NvsDefault
     {
         let (state, status) = (state.clone(), status.clone());
         server.fn_handler("/api/stop", Method::Post, move |req| {
-            state.set_mode(Mode::Idle);
+            let gen = state.set_mode(Mode::Idle);
+            wait_applied(&state, gen);
             json(req, 200, &status())
         })?;
     }
