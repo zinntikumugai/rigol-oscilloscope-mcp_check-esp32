@@ -1,0 +1,31 @@
+# Toolchain for host tests (core/) and ESP32-S3 firmware (firmware/).
+# `mise install && mise run setup` once, then `mise run build` / `mise run flash`.
+[tools]
+rust = "stable"
+python = "3.12"            # ESP-IDF build scripts
+"cargo:espup" = "latest"   # installs the Xtensa Rust toolchain ("esp" channel)
+"cargo:espflash" = "latest"
+"cargo:ldproxy" = "latest"
+
+[tasks.setup]
+description = "Install Xtensa Rust toolchain for ESP32-S3 (one time)"
+run = "espup install --targets esp32s3"
+
+[tasks.test]
+description = "Run host unit tests (core logic)"
+dir = "core"
+run = "cargo test"
+
+[tasks.build]
+description = "Build firmware (release)"
+dir = "firmware"
+run = "cargo build --release"
+
+[tasks.flash]
+description = "Build, flash to the board over USB and open serial monitor"
+dir = "firmware"
+run = "cargo run --release"
+
+[tasks.monitor]
+description = "Open serial monitor"
+run = "espflash monitor"
