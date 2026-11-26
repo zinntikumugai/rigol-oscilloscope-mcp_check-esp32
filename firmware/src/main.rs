@@ -23,21 +23,12 @@ fn main() -> Result<()> {
     let part = EspDefaultNvsPartition::take()?;
     let nvs = net::open_nvs(part.clone())?;
 
-    // Holding BOOT (GPIO0) for 3 s at power-on erases WiFi credentials.
-    {
-        let boot_btn = PinDriver::input(p.pins.gpio0, Pull::Up)?;
-        let mut held_ms = 0;
-        while boot_btn.is_low() && held_ms < 3000 {
-            FreeRtos::delay_ms(50);
-            held_ms += 50;
-        }
-        if held_ms >= 3000 {
-            log::warn!("BOOT held: erasing WiFi credentials");
-            net::erase_credentials(&nvs)?;
-        }
-    }
+    // BOOT (GPIO0) held 3 s while running erases WiFi credentials. (Held at power-on it
+    // selects the ROM download mode instead, so it is polled in the main loop.)
+    let boot_btn = PinDriver::input(p.pins.gpio0, Pull::Up)?;
 
     let creds = net::load_credentials(&nvs);
+    let has_creds = creds.is_some();
     let (mut wifi, info) = net::start(p.modem, sysloop, part, creds)?;
     let is_sta = info.mode == "sta";
 
@@ -75,17 +66,41 @@ fn main() -> Result<()> {
     }
     ThreadSpawnConfiguration::default().set()?;
 
-    let _server = http::start(state, info, Arc::new(Mutex::new(nvs)), boot)?;
+    let nvs = Arc::new(Mutex::new(nvs));
+    let _server = http::start(state, info, nvs.clone(), boot)?;
     let _mdns = start_mdns();
     log::info!("ready");
 
-    loop {
-        FreeRtos::delay_ms(5000);
+    let mut held_ms = 0;
+    for tick in 1u32.. {
+        FreeRtos::delay_ms(50);
+        held_ms = if boot_btn.is_low() { held_ms + 50 } else { 0 };
+        if held_ms >= 3000 {
+            log::warn!("BOOT held 3 s: erasing WiFi credentials and restarting into setup AP");
+            net::erase_credentials(&nvs.lock().unwrap())?;
+            esp_idf_svc::hal::reset::restart();
+        }
+        if tick % 100 != 0 {
+            continue; // the rest runs every 5 s
+        }
         if is_sta && !wifi.is_connected().unwrap_or(false) {
             log::warn!("WiFi lost, reconnecting");
             let _ = wifi.connect().and_then(|_| wifi.wait_netif_up());
         }
+        // Fallback AP with saved credentials (e.g. router booted slower than us): retry the join
+        // every 5 minutes, but never while someone is connected to the AP.
+        if !is_sta && has_creds && boot.elapsed().as_secs() > 300 && ap_station_count() == 0 {
+            log::warn!("still in fallback AP with saved credentials; restarting to retry joining");
+            esp_idf_svc::hal::reset::restart();
+        }
     }
+    unreachable!()
+}
+
+fn ap_station_count() -> u32 {
+    let mut list: esp_idf_svc::sys::wifi_sta_list_t = unsafe { core::mem::zeroed() };
+    unsafe { esp_idf_svc::sys::esp_wifi_ap_get_sta_list(&mut list) };
+    list.num as u32
 }
 
 fn start_mdns() -> Option<esp_idf_svc::mdns::EspMdns> {

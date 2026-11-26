@@ -11,7 +11,7 @@ pub fn describe() -> Value {
                     and ready-made configure_decode arguments (scope_hint).",
         "endpoints": [
             {"method": "GET", "path": "/api", "desc": "this document"},
-            {"method": "GET", "path": "/api/status", "desc": "current mode, params, description, pins, expected bytes, scope_hint, last_error, wifi, frames_sent (frames since the mode was set; parallel: clock cycles; pwm: always 0)"},
+            {"method": "GET", "path": "/api/status", "desc": "current mode, params, description, pins, expected bytes, scope_hint, last_error, wifi, applied (generator has switched to this mode), frames_sent (frames since the mode was set; parallel: clock cycles; pwm: always 0)"},
             {"method": "PUT", "path": "/api/mode", "body": {"mode": "uart", "params": {"baud": 9600}},
              "desc": "switch mode; omitted params use defaults; returns new status or 400 {error, field, allowed}"},
             {"method": "POST", "path": "/api/stop", "desc": "same as mode idle"},
@@ -21,7 +21,7 @@ pub fn describe() -> Value {
              "desc": "save credentials and reboot into station mode (falls back to AP if join fails)"},
             {"method": "DELETE", "path": "/api/wifi", "desc": "erase credentials and reboot into AP setup mode"}
         ],
-        "payload_rule": "byte modes accept `payload` (text) or `payload_hex` (\"DE AD BE EF\"), not both",
+        "payload_rule": "byte modes accept `payload` (text) or `payload_hex` (\"DE AD BE EF\"), not both; one frame must fit in 1000 ms on the wire. interval_ms is the idle gap after each frame",
         "modes": {
             "idle": {"params": {}},
             "pwm": {"defaults": Pwm::default(), "ranges": {"freq_hz": "10..=1000000", "duty_pct": "0..=100"}},
@@ -30,11 +30,11 @@ pub fn describe() -> Value {
             "i2c": {"defaults": I2c::default(), "default_payload_hex": "DE AD BE EF",
                     "ranges": {"freq_hz": "1000..=100000", "address": "0x08..=0x77 (7-bit, decimal in JSON)", "payload": "1..=32 bytes", "interval_ms": "1..=10000"}},
             "spi": {"defaults": Spi::default(), "default_payload_hex": "A5 5A 00 FF",
-                    "ranges": {"freq_hz": "10000..=10000000", "mode": "0..=3", "payload": "1..=64 bytes", "interval_ms": "1..=10000"}},
+                    "ranges": {"freq_hz": "100000..=10000000", "mode": "0..=3", "payload": "1..=64 bytes", "interval_ms": "1..=10000"}},
             "can": {"defaults": Can::default(), "default_payload_hex": "01 02 03 04 05 06 07 08",
                     "ranges": {"bitrate": "125000|250000|500000|1000000", "id": "0..=0x7FF, or 0..=0x1FFFFFFF if extended", "payload": "1..=8 bytes", "interval_ms": "1..=10000"}},
             "lin": {"defaults": Lin::default(), "default_payload_hex": "01 02 03 04",
-                    "ranges": {"baud": "1000..=20000", "id": "0..=0x3F", "checksum": "classic|enhanced", "payload": "1..=8 bytes", "interval_ms": "1..=10000"}},
+                    "ranges": {"baud": "2400..=20000", "id": "0..=0x3F", "checksum": "classic|enhanced", "payload": "1..=8 bytes", "interval_ms": "1..=10000"}},
             "parallel": {"defaults": Parallel::default(), "ranges": {"clock_hz": "1..=10000"}}
         },
         "pins": pins::all(),

@@ -3,13 +3,14 @@
 use crate::state::State;
 use anyhow::{anyhow, Result};
 use esp_idf_svc::hal::can::{self, CanDriver, Flags, Frame};
-use esp_idf_svc::hal::delay::{Ets, FreeRtos};
+use esp_idf_svc::hal::delay::{Ets, FreeRtos, TickType};
 use esp_idf_svc::hal::gpio::*;
 use esp_idf_svc::hal::ledc::{config::TimerConfig, LedcDriver, LedcTimerDriver, Resolution, CHANNEL0, TIMER0};
 use esp_idf_svc::hal::spi::{self, SpiDeviceDriver, SpiDriver, SPI2};
 use esp_idf_svc::hal::uart::{self, UartTxDriver, UART1};
 use esp_idf_svc::hal::units::Hertz;
 use sigcore::mode::{LinChecksum, Parity};
+
 use sigcore::{lin, wave, Mode};
 use std::sync::Arc;
 
@@ -38,6 +39,7 @@ pub fn run(mut hw: Hw, state: Arc<State>) -> ! {
             log::error!("generator: {e:?}");
             state.set_error(gen, format!("{e:#}"));
         }
+        state.mark_applied(gen); // idle / failed init: nothing more to wait for
         // drivers are dropped; detach every signal pin from its peripheral so idle really is idle
         for p in sigcore::pins::all() {
             unsafe { esp_idf_svc::sys::gpio_reset_pin(p.gpio as _) };
@@ -46,6 +48,14 @@ pub fn run(mut hw: Hw, state: Arc<State>) -> ! {
             FreeRtos::delay_ms(20);
         }
     }
+}
+
+/// Microsecond sleep: whole milliseconds via the scheduler (1 kHz tick), remainder busy-waited.
+fn sleep_us(us: u32) {
+    if us >= 1000 {
+        FreeRtos::delay_ms(us / 1000);
+    }
+    Ets::delay_us(us % 1000);
 }
 
 /// Counts a frame, then sleeps `ms` in short slices. Returns false once the mode changed.
@@ -78,12 +88,14 @@ fn uart_driver<'d>(hw: &'d mut Hw, baud: u32, data_bits: u8, parity: Parity, sto
     Ok(UartTxDriver::new(u, tx, None::<AnyInputPin>, None::<AnyOutputPin>, &cfg)?)
 }
 
-fn uart_send(tx: &mut UartTxDriver, mut bytes: &[u8]) -> Result<()> {
+fn uart_send(tx: &mut UartTxDriver, mut bytes: &[u8], baud: u32) -> Result<()> {
+    // worst case 12 bits/byte (start + 8 + parity + 2 stop), plus margin
+    let timeout = TickType::new_millis(bytes.len() as u64 * 12 * 1000 / u64::from(baud) + 100).ticks();
     while !bytes.is_empty() {
         let n = tx.write(bytes)?;
         bytes = &bytes[n..];
     }
-    tx.wait_done(1000)?;
+    tx.wait_done(timeout)?;
     Ok(())
 }
 
@@ -102,6 +114,7 @@ fn run_mode(hw: &mut Hw, mode: &Mode, state: &State, gen: u32) -> Result<()> {
             let timer = LedcTimerDriver::new(t, &TimerConfig::new().frequency(Hertz(p.freq_hz)).resolution(res))?;
             let mut out = LedcDriver::new(c, &timer, pin)?;
             out.set_duty(out.get_max_duty() * u32::from(p.duty_pct) / 100)?;
+            state.mark_applied(gen);
             while state.is_current(gen) {
                 FreeRtos::delay_ms(50);
             }
@@ -110,8 +123,9 @@ fn run_mode(hw: &mut Hw, mode: &Mode, state: &State, gen: u32) -> Result<()> {
         }
         Mode::Uart(u) => {
             let mut tx = uart_driver(hw, u.baud, u.data_bits, u.parity, u.stop_bits)?;
+            state.mark_applied(gen);
             loop {
-                uart_send(&mut tx, &payload)?;
+                uart_send(&mut tx, &payload, u.baud)?;
                 if !frame_done(state, gen, u.interval_ms) {
                     return Ok(());
                 }
@@ -119,16 +133,14 @@ fn run_mode(hw: &mut Hw, mode: &Mode, state: &State, gen: u32) -> Result<()> {
         }
         Mode::Lin(l) => {
             let mut tx = uart_driver(hw, l.baud, 8, Parity::None, 1)?;
-            let pid = lin::pid(l.id);
-            let cs = lin::checksum((l.checksum == LinChecksum::Enhanced).then_some(pid), &payload);
-            let mut frame = vec![0x55, pid];
-            frame.extend(&payload);
-            frame.push(cs);
+            let frame = lin::frame(l.id, l.checksum == LinChecksum::Enhanced, &payload);
+            let brk = lin::break_baud(l.baud);
+            state.mark_applied(gen);
             loop {
-                tx.change_baudrate(Hertz(lin::break_baud(l.baud)))?;
-                uart_send(&mut tx, &[0x00])?; // 13-bit break + ~1.4-bit delimiter
+                tx.change_baudrate(Hertz(brk))?;
+                uart_send(&mut tx, &[0x00], brk)?; // 13-bit break + ~1.4-bit delimiter
                 tx.change_baudrate(Hertz(l.baud))?;
-                uart_send(&mut tx, &frame)?;
+                uart_send(&mut tx, &frame, l.baud)?;
                 if !frame_done(state, gen, l.interval_ms) {
                     return Ok(());
                 }
@@ -142,6 +154,7 @@ fn run_mode(hw: &mut Hw, mode: &Mode, state: &State, gen: u32) -> Result<()> {
             sda.set_high()?;
             let steps = wave::i2c_write(i.address, &payload);
             let half_us = 500_000 / i.freq_hz;
+            state.mark_applied(gen);
             loop {
                 for &(c, d) in &steps {
                     // SDA may only move while SCL is low: SCL falls first, rises last.
@@ -152,7 +165,7 @@ fn run_mode(hw: &mut Hw, mode: &Mode, state: &State, gen: u32) -> Result<()> {
                         sda.set_level(d.into())?;
                         scl.set_high()?;
                     }
-                    Ets::delay_us(half_us);
+                    sleep_us(half_us);
                 }
                 if !frame_done(state, gen, i.interval_ms) {
                     return Ok(());
@@ -164,6 +177,7 @@ fn run_mode(hw: &mut Hw, mode: &Mode, state: &State, gen: u32) -> Result<()> {
             let driver = SpiDriver::new(bus, sclk, mosi, None::<AnyIOPin>, &spi::config::DriverConfig::new())?;
             let data_mode = [spi::config::MODE_0, spi::config::MODE_1, spi::config::MODE_2, spi::config::MODE_3][s.mode as usize];
             let mut dev = SpiDeviceDriver::new(&driver, Some(cs), &spi::config::Config::new().baudrate(Hertz(s.freq_hz)).data_mode(data_mode))?;
+            state.mark_applied(gen);
             loop {
                 dev.write(&payload)?;
                 if !frame_done(state, gen, s.interval_ms) {
@@ -184,8 +198,9 @@ fn run_mode(hw: &mut Hw, mode: &Mode, state: &State, gen: u32) -> Result<()> {
             drv.start()?;
             let flags = if c.extended { Flags::Extended.into() } else { Default::default() };
             let frame = Frame::new(c.id, flags, &payload).ok_or_else(|| anyhow!("invalid CAN frame"))?;
+            state.mark_applied(gen);
             loop {
-                drv.transmit(&frame, 100)
+                drv.transmit(&frame, TickType::new_millis(100).ticks())
                     .map_err(|e| anyhow!("CAN transmit failed ({e}); set the mode again to retry"))?;
                 if !frame_done(state, gen, c.interval_ms) {
                     return Ok(());
@@ -199,16 +214,16 @@ fn run_mode(hw: &mut Hw, mode: &Mode, state: &State, gen: u32) -> Result<()> {
                 data.push(PinDriver::output(unsafe { pin.reborrow() })?);
             }
             let half_us = 500_000 / p.clock_hz;
-            let wait = |us: u32| if us >= 10_000 { FreeRtos::delay_ms(us / 1000) } else { Ets::delay_us(us) };
             let mut value: u8 = 0;
+            state.mark_applied(gen);
             while state.is_current(gen) {
                 clk.set_low()?;
                 for (bit, pin) in data.iter_mut().enumerate() {
                     pin.set_level(((value >> bit) & 1 == 1).into())?;
                 }
-                wait(half_us);
+                sleep_us(half_us);
                 clk.set_high()?; // data valid at the rising edge
-                wait(half_us);
+                sleep_us(half_us);
                 state.count(gen);
                 value = value.wrapping_add(1);
             }

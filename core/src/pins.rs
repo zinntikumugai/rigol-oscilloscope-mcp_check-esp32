@@ -27,7 +27,7 @@ pub const PAR_DATA: [Pin; 8] = [
     Pin { la: "D14", gpio: 14, signal: "parallel bit6" },
     Pin { la: "D15", gpio: 17, signal: "parallel bit7" },
 ];
-/// Hold at power-on for 3 s to erase WiFi credentials.
+/// Hold for 3 s while running to erase WiFi credentials (held at power-on it enters ROM download mode).
 pub const BOOT_BUTTON_GPIO: u8 = 0;
 
 pub fn all() -> Vec<Pin> {

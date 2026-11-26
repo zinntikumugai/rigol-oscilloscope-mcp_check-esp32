@@ -20,6 +20,17 @@ pub fn checksum(pid: Option<u8>, data: &[u8]) -> u8 {
     !(sum as u8)
 }
 
+/// Bytes after the break: sync 0x55, PID, data, checksum. Diagnostic ids 0x3C/0x3D always use
+/// the classic checksum (LIN 2.x spec), whatever `enhanced` says.
+pub fn frame(id: u8, enhanced: bool, data: &[u8]) -> Vec<u8> {
+    let p = pid(id);
+    let cs = checksum((enhanced && id < 0x3C).then_some(p), data);
+    let mut f = vec![0x55, p];
+    f.extend(data);
+    f.push(cs);
+    f
+}
+
 /// Baud rate at which a single 0x00 byte (start + 8 zero bits) lasts 13 bit times of `baud`: the LIN break.
 pub fn break_baud(baud: u32) -> u32 {
     baud * 9 / 13
@@ -45,6 +56,15 @@ mod tests {
         assert_eq!(checksum(Some(0x50), &d), 0xA5);
         // carry wraps: 0xFF + 0x02 = 0x101 -> 0x02 -> !0x02
         assert_eq!(checksum(None, &[0xFF, 0x02]), 0xFD);
+    }
+
+    #[test]
+    fn frame_layout_and_diagnostic_ids_use_classic() {
+        assert_eq!(frame(0x10, true, &[1, 2, 3, 4]), vec![0x55, 0x50, 1, 2, 3, 4, 0xA5]);
+        assert_eq!(frame(0x10, false, &[1, 2, 3, 4]), vec![0x55, 0x50, 1, 2, 3, 4, 0xF5]);
+        // 0x3C/0x3D are diagnostic frames: always classic checksum
+        assert_eq!(*frame(0x3C, true, &[1, 2, 3, 4]).last().unwrap(), 0xF5);
+        assert_eq!(*frame(0x3D, true, &[1, 2, 3, 4]).last().unwrap(), 0xF5);
     }
 
     #[test]

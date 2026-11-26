@@ -9,6 +9,7 @@
 - `GET /api/status` が「いま何をどのピンに流しているか」「ワイヤ上の期待バイト列」「そのまま `configure_decode` に渡せる引数(`scope_hint`)」を返す
 - エラーは `400 {"error", "field", "allowed"}`。直すべきフィールドと許容値が分かる
 - パラメータは省略すると既定値。未知のキーは拒否(タイプミス検出)
+- `PUT /api/mode` は生成側が新モードに切り替わるまで(最大1.5秒)待ってから status を返す。`applied: true` なら実際にその信号が出ている
 - ボディを送る PUT/POST は `Content-Type: application/json` 必須(無いと400。ブラウザ経由のCSRF対策)
 
 ## エンドポイント
@@ -27,17 +28,17 @@
 
 ## モードとパラメータ
 
-同時に動くモードは1つ。バイト列を送るモードは `payload`(文字列)か `payload_hex`(`"DE AD BE EF"`、区切りは空白/カンマ、`0x` 可)のどちらか一方を受け付ける。
+同時に動くモードは1つ。`interval_ms` は**フレーム送信後の空き時間**(周期ではない)。1フレームのワイヤ上の長さは1秒以内に制限(長いと400。モード切替がフレーム完了待ちになるため)。バイト列を送るモードは `payload`(文字列)か `payload_hex`(`"DE AD BE EF"`、区切りは空白/カンマ、`0x` 可)のどちらか一方を受け付ける。
 
 | mode | パラメータ(既定値) | 範囲 |
 |---|---|---|
 | `idle` | なし | |
-| `pwm` | `freq_hz`=1000, `duty_pct`=50 | 10〜1,000,000 Hz / 0〜100 % |
+| `pwm` | `freq_hz`=1000, `duty_pct`=50 | 10〜1,000,000 Hz / 0〜100 %(デューティ分解能は 80MHz/freq で決まり、1 MHz では 6bit ≒ 1.6 % 刻み) |
 | `uart` | `baud`=115200, `data_bits`=8, `parity`="none", `stop_bits`=1, payload=`"HELLO\n"`, `interval_ms`=100 | 300〜5,000,000 / 5〜8 / none,even,odd / 1〜2 / 1〜256 B / 1〜10000 |
 | `i2c` | `freq_hz`=100000, `address`=80 (0x50), payload=`DE AD BE EF`, `interval_ms`=100 | 1k〜100k Hz / 0x08〜0x77(7bit、JSONでは10進) / 1〜32 B |
-| `spi` | `freq_hz`=1000000, `mode`=0, payload=`A5 5A 00 FF`, `interval_ms`=100 | 10k〜10M Hz / 0〜3 / 1〜64 B |
+| `spi` | `freq_hz`=1000000, `mode`=0, payload=`A5 5A 00 FF`, `interval_ms`=100 | 100k〜10M Hz(S3の分周器下限 約78kHz)/ 0〜3 / 1〜64 B |
 | `can` | `bitrate`=500000, `id`=291 (0x123), `extended`=false, payload=`01..08`, `interval_ms`=100 | 125k,250k,500k,1M / 標準 0〜0x7FF, 拡張 0〜0x1FFFFFFF / 1〜8 B |
-| `lin` | `baud`=19200, `id`=16 (0x10), `checksum`="enhanced", payload=`01 02 03 04`, `interval_ms`=100 | 1000〜20000 / 0〜0x3F / classic,enhanced / 1〜8 B |
+| `lin` | `baud`=19200, `id`=16 (0x10), `checksum`="enhanced", payload=`01 02 03 04`, `interval_ms`=100 | 2400〜20000(MCPのデコード下限)/ 0〜0x3F / classic,enhanced(ID 0x3C/0x3D は仕様どおり常に classic)/ 1〜8 B |
 | `parallel` | `clock_hz`=1000 | 1〜10000(8bitカウンタ 0x00→0xFF をCLK毎に+1) |
 
 ## status の例
@@ -47,7 +48,7 @@
   "mode": "uart",
   "running": true,
   "params": {"baud": 115200, "data_bits": 8, "parity": "none", "stop_bits": 1, "interval_ms": 100},
-  "description": "UART 115200 baud 8N1, LSB first, idle high, TX on D1 (GPIO2). Sends 6 bytes every 100 ms.",
+  "description": "UART 115200 baud 8N1, LSB first, idle high, TX on D1 (GPIO2). Sends 6 bytes, then a 100 ms gap.",
   "pins": [{"la": "D1", "gpio": 2, "signal": "UART TX / LIN"}],
   "expected": {"bytes_hex": "48 45 4C 4C 4F 0A", "ascii": "HELLO\n"},
   "scope_hint": {
@@ -58,6 +59,7 @@
     "then": "get_decode_result",
     "note": "Enable logic analyzer channels D0-D15 on the MHO98 ..."
   },
+  "applied": true,
   "frames_sent": 1234,
   "last_error": null,
   "uptime_s": 321,
@@ -67,6 +69,7 @@
 ```
 
 - `frames_sent`: モード設定後に送ったフレーム数(parallel はCLK数、pwm はハードウェア出力のため常に0)。増えていれば送信中
+- `applied`: 生成側が現在の mode に切り替わり済みか。false の間は旧モードのフレームが流れている可能性がある
 - `last_error`: ドライバ初期化や送信の失敗。`null` 以外なら `running` は false。同じモードを再設定すると再試行する
 - `expected`: モード別。lin は `pid`/`checksum`/`frame_hex`、can は `id`/`dlc`/`data_hex`、i2c は `address_byte`(R/W込み)など
 
