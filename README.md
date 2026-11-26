@@ -65,7 +65,7 @@ mise run monitor    # モニタのみ
 1. 書き込み後、AP **`rigol-check-XXXX`**(XXXX はMAC下位)が立つ。パスワード **`rigolcheck`**
 2. そのAPに接続して **http://192.168.71.1/** を開き、「WiFi 設定」に SSID / パスワードを入れて保存
    (API なら `curl -X POST http://192.168.71.1/api/wifi -H 'Content-Type: application/json' -d '{"ssid":"lab","password":"..."}'`)
-3. 再起動して指定ネットワークに参加。以後 **http://rigol-check.local/**(mDNS)か、シリアルログ/ルータに出るIPでアクセス
+3. 再起動して指定ネットワークに参加。以後 **http://rigol-check.local/** (mDNS)か、シリアルログ/ルータに出るIPでアクセス
 4. 参加に失敗した場合はセットアップAPに戻る(保存済み設定があれば、AP に誰も接続していない限り5分ごとに再起動して再接続を試みる)。
    設定を消すには Web画面の「設定を消去」、`DELETE /api/wifi`、または**起動後に BOOT ボタンを3秒押し続ける**
    (電源投入時に押していると書き込みモードに入るので、起動してから押す)
