@@ -3,7 +3,7 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Pin {
-    /// Logic analyzer channel to clip on (or "jumper" for board-local wiring).
+    /// Logic analyzer channel to clip on.
     pub la: &'static str,
     pub gpio: u8,
     pub signal: &'static str,
@@ -17,8 +17,6 @@ pub const SPI_SCLK: Pin = Pin { la: "D4", gpio: 6, signal: "SPI SCLK" };
 pub const SPI_MOSI: Pin = Pin { la: "D5", gpio: 7, signal: "SPI MOSI" };
 pub const SPI_CS: Pin = Pin { la: "D6", gpio: 15, signal: "SPI CS (active low)" };
 pub const CAN_TX: Pin = Pin { la: "D7", gpio: 16, signal: "CAN TX (logic level)" };
-/// TWAI needs to read back its own TX: jumper GPIO16 -> GPIO18. Not a probe channel.
-pub const CAN_RX: Pin = Pin { la: "jumper", gpio: 18, signal: "CAN RX (jumper to GPIO16)" };
 pub const PAR_DATA: [Pin; 8] = [
     Pin { la: "D8", gpio: 8, signal: "parallel bit0" },
     Pin { la: "D9", gpio: 9, signal: "parallel bit1" },
@@ -35,7 +33,6 @@ pub const BOOT_BUTTON_GPIO: u8 = 0;
 pub fn all() -> Vec<Pin> {
     let mut v = vec![PWM_CLK, UART_TX, I2C_SCL, I2C_SDA, SPI_SCLK, SPI_MOSI, SPI_CS, CAN_TX];
     v.extend(PAR_DATA);
-    v.push(CAN_RX);
     v
 }
 
@@ -54,7 +51,7 @@ mod tests {
         for bad in [0, 3, 19, 20, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 43, 44, 45, 46] {
             assert!(!gpios.contains(&bad), "GPIO{bad} is reserved");
         }
-        let las: Vec<&str> = pins.iter().filter(|p| p.la.starts_with('D')).map(|p| p.la).collect();
+        let las: Vec<&str> = pins.iter().map(|p| p.la).collect();
         assert_eq!(las.len(), 16);
         for i in 0..16 {
             assert!(las.contains(&format!("D{i}").as_str()));

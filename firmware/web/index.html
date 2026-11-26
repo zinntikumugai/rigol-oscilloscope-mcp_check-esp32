@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rigol-check</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 760px; padding: 16px; line-height: 1.5; }
+  h1 { font-size: 1.3rem; } h2 { font-size: 1.05rem; margin-top: 1.6rem; }
+  section { border: 1px solid #8884; border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; }
+  label { display: block; margin: 6px 0 2px; font-size: .9rem; }
+  input, select, textarea, button { font: inherit; padding: 6px 8px; box-sizing: border-box; }
+  textarea { width: 100%; font-family: ui-monospace, monospace; font-size: .85rem; }
+  pre { background: #8881; padding: 8px; overflow-x: auto; font-size: .8rem; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .err { color: #c00; white-space: pre-wrap; }
+  .ok { color: #070; }
+  table { border-collapse: collapse; font-size: .85rem; } td, th { border: 1px solid #8884; padding: 2px 8px; }
+</style>
+</head>
+<body>
+<h1>rigol-check signal generator</h1>
+
+<section>
+  <h2>現在の出力</h2>
+  <div id="desc">…</div>
+  <div class="row"><span>mode: <b id="mode"></b></span><span>frames: <b id="frames"></b></span><span id="wifi"></span></div>
+  <div id="lasterr" class="err"></div>
+  <details><summary>status JSON(期待値・scope_hint)</summary><pre id="status"></pre></details>
+</section>
+
+<section>
+  <h2>モード変更</h2>
+  <label for="sel">mode</label>
+  <div class="row">
+    <select id="sel"></select>
+    <button id="apply">適用</button>
+    <button id="stop">停止</button>
+  </div>
+  <label for="params">params(JSON。空 {} で既定値)</label>
+  <textarea id="params" rows="6">{}</textarea>
+  <div id="moderes"></div>
+</section>
+
+<section>
+  <h2>WiFi 設定</h2>
+  <p>保存すると再起動して指定ネットワークに接続します。失敗時はセットアップAPに戻ります。</p>
+  <label for="ssid">SSID</label><input id="ssid" autocomplete="off">
+  <label for="pass">パスワード</label><input id="pass" type="password">
+  <div class="row" style="margin-top:8px"><button id="save">保存して再起動</button><button id="forget">設定を消去</button></div>
+  <div id="wifires"></div>
+</section>
+
+<section>
+  <h2>配線(LAプローブ)</h2>
+  <table><thead><tr><th>LA</th><th>GPIO</th><th>信号</th></tr></thead><tbody id="pins"></tbody></table>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+let api;
+async function call(method, path, body) {
+  const r = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error + (j.field ? ` [${j.field}]` : '') + (j.allowed ? `\nallowed: ${j.allowed}` : ''));
+  return j;
+}
+function show(el, ok, msg) { el.className = ok ? 'ok' : 'err'; el.textContent = msg; }
+function render(s) {
+  $('desc').textContent = s.description;
+  $('mode').textContent = s.mode;
+  $('frames').textContent = s.frames_sent;
+  $('wifi').textContent = `WiFi: ${s.wifi.mode} ${s.wifi.ssid} ${s.wifi.ip}`;
+  $('lasterr').textContent = s.last_error ? 'error: ' + s.last_error : '';
+  $('status').textContent = JSON.stringify(s, null, 2);
+}
+async function refresh() { try { render(await call('GET', '/api/status')); } catch (e) { $('lasterr').textContent = e.message; } }
+function fillParams() {
+  const m = api.modes[$('sel').value];
+  $('params').value = JSON.stringify(m.defaults || {}, null, 2);
+}
+$('sel').onchange = fillParams;
+$('apply').onclick = async () => {
+  try {
+    const params = JSON.parse($('params').value || '{}');
+    render(await call('PUT', '/api/mode', { mode: $('sel').value, params }));
+    show($('moderes'), true, '適用しました');
+  } catch (e) { show($('moderes'), false, e.message); }
+};
+$('stop').onclick = async () => { try { render(await call('POST', '/api/stop')); show($('moderes'), true, '停止しました'); } catch (e) { show($('moderes'), false, e.message); } };
+$('save').onclick = async () => {
+  try { const r = await call('POST', '/api/wifi', { ssid: $('ssid').value, password: $('pass').value }); show($('wifires'), true, r.message); }
+  catch (e) { show($('wifires'), false, e.message); }
+};
+$('forget').onclick = async () => {
+  if (!confirm('WiFi設定を消去してセットアップAPで再起動します')) return;
+  try { const r = await call('DELETE', '/api/wifi'); show($('wifires'), true, r.message); } catch (e) { show($('wifires'), false, e.message); }
+};
+(async () => {
+  api = await call('GET', '/api');
+  for (const name of Object.keys(api.modes)) $('sel').add(new Option(name, name));
+  for (const p of api.pins) $('pins').insertAdjacentHTML('beforeend', `<tr><td>${p.la}</td><td>${p.gpio}</td><td>${p.signal}</td></tr>`);
+  const s = await call('GET', '/api/status');
+  $('sel').value = s.mode; fillParams(); render(s);
+  setInterval(refresh, 2000);
+})();
+</script>
+</body>
+</html>

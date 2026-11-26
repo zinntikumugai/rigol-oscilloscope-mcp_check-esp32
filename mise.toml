@@ -9,7 +9,7 @@ python = "3.15.2"          # ESP-IDF build scripts
 
 [tasks.setup]
 description = "Install Xtensa Rust toolchain for ESP32-S3 (one time)"
-run = "espup install --targets esp32s3"
+run = "espup install --targets esp32s3 --std --toolchain-version 1.97.0.0"
 
 [tasks.test]
 description = "Run host unit tests (core logic)"
@@ -17,11 +17,13 @@ dir = "core"
 run = "cargo test"
 
 [tasks.build]
+env = { RUSTUP_TOOLCHAIN = "esp" }  # mise's rust pin would override firmware/rust-toolchain.toml
 description = "Build firmware (release)"
 dir = "firmware"
 run = "cargo build --release"
 
 [tasks.flash]
+env = { RUSTUP_TOOLCHAIN = "esp" }  # mise's rust pin would override firmware/rust-toolchain.toml
 description = "Build, flash to the board over USB and open serial monitor"
 dir = "firmware"
 run = "cargo run --release"
@@ -29,3 +31,8 @@ run = "cargo run --release"
 [tasks.monitor]
 description = "Open serial monitor"
 run = "espflash monitor"
+
+[env]
+# bindgen (esp-idf-sys) needs Espressif's libclang. espup links it here on Linux/macOS;
+# on Windows espup sets LIBCLANG_PATH in the user environment itself.
+LIBCLANG_PATH = "{% if os() == 'windows' %}{{ get_env(name='LIBCLANG_PATH', default='') }}{% else %}{{ env.HOME }}/.espup/esp-clang{% endif %}"

@@ -1,0 +1,3 @@
+[toolchain]
+# Xtensa Rust installed by `mise run setup` (espup, pinned to 1.97.0.0)
+channel = "esp"

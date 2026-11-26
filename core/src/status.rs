@@ -65,7 +65,7 @@ pub fn pins_for(mode: &Mode) -> Vec<Pin> {
         Mode::Uart(_) | Mode::Lin(_) => vec![pins::UART_TX],
         Mode::I2c(_) => vec![pins::I2C_SCL, pins::I2C_SDA],
         Mode::Spi(_) => vec![pins::SPI_SCLK, pins::SPI_MOSI, pins::SPI_CS],
-        Mode::Can(_) => vec![pins::CAN_TX, pins::CAN_RX],
+        Mode::Can(_) => vec![pins::CAN_TX],
         Mode::Parallel(_) => {
             let mut v = vec![pins::PWM_CLK];
             v.extend(pins::PAR_DATA);
@@ -77,7 +77,7 @@ pub fn pins_for(mode: &Mode) -> Vec<Pin> {
 pub fn describe(mode: &Mode) -> String {
     let n = mode.payload().len();
     match mode {
-        Mode::Idle => "No output. Signal pins are released (high impedance).".into(),
+        Mode::Idle => "No output. Signal pins are released (inputs with weak pull-up, read as high).".into(),
         Mode::Pwm(p) => format!("Square wave {} Hz, {}% duty on D0 (GPIO1).", p.freq_hz, p.duty_pct),
         Mode::Uart(u) => format!(
             "UART {} baud {}{}{}, LSB first, idle high, TX on D1 (GPIO2). Sends {n} bytes every {} ms.",
@@ -93,8 +93,8 @@ pub fn describe(mode: &Mode) -> String {
             s.mode, s.freq_hz, s.interval_ms
         ),
         Mode::Can(c) => format!(
-            "CAN 2.0{} data frame id 0x{:X}, DLC {n} at {} bit/s, logic-level TX on D7 (GPIO16), no transceiver. \
-             Requires jumper GPIO16 -> GPIO18. Sent without ACK (self-test mode) every {} ms.",
+            "CAN 2.0{} data frame id 0x{:X}, DLC {n} at {} bit/s, logic-level TX on D7 (GPIO16), no transceiver \
+             (the controller reads its own TX back on the same pin). Sent without ACK (self-test mode) every {} ms.",
             if c.extended { "B extended" } else { "A standard" }, c.id, c.bitrate, c.interval_ms
         ),
         Mode::Lin(l) => format!(
