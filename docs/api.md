@@ -9,6 +9,7 @@
 - `GET /api/status` が「いま何をどのピンに流しているか」「ワイヤ上の期待バイト列」「そのまま `configure_decode` に渡せる引数(`scope_hint`)」を返す
 - エラーは `400 {"error", "field", "allowed"}`。直すべきフィールドと許容値が分かる
 - パラメータは省略すると既定値。未知のキーは拒否(タイプミス検出)
+- ボディを送る PUT/POST は `Content-Type: application/json` 必須(無いと400。ブラウザ経由のCSRF対策)
 
 ## エンドポイント
 
