@@ -1,0 +1,9 @@
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+# Generator runs on core 1; keep the interrupt watchdog from firing during bit-banged frames
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
+# ESP32-S3-WROOM-1 has at least 4 MB flash; WiFi + HTTP does not fit the 1 MB default app slot
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+# Size check only; espflash writes firmware/partitions.csv (see .cargo/config.toml runner)
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y

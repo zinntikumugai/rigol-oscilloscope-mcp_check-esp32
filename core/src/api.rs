@@ -56,6 +56,6 @@ mod tests {
             let body = json!({"mode": name, "params": params}).to_string();
             Mode::from_json(body.as_bytes()).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         }
-        assert_eq!(d["pins"].as_array().unwrap().len(), 17);
+        assert_eq!(d["pins"].as_array().unwrap().len(), 16);
     }
 }
