@@ -6,7 +6,7 @@
 すべて JSON。**AI向けの設計方針**:
 
 - `GET /api` が自己記述(全エンドポイント・全モードの既定値と範囲・ピン表)を返すので、ドキュメント無しで使い始められる
-- `GET /api/status` が「いま何をどのピンに流しているか」「ワイヤ上の期待バイト列」「そのまま `configure_decode` に渡せる引数(`scope_hint`)」を返す
+- `GET /api/status` が「いま何をどのピンに流しているか」「ワイヤ上の期待バイト列」「rigol-oscilloscope-mcp でそのまま呼べるツール呼び出し(`scope_hint`)」を返す。`scope_hint.setup`(LA 有効化 → 時間軸 → トリガ)を順に呼んでから `scope_hint.tool` に `args` を渡す
 - エラーは `400 {"error", "field", "allowed"}`。直すべきフィールドと許容値が分かる
 - パラメータは省略すると既定値。未知のキーは拒否(タイプミス検出)
 - `PUT /api/mode` は生成側が新モードに切り替わるまで(最大1.5秒)待ってから status を返す。`applied: true` なら実際にその信号が出ている
@@ -57,14 +57,19 @@
              "settings": {"tx_source": "D1", "rx_source": "off", "baud_bps": 115200, "data_bits": 8,
                           "parity": "none", "stop_bits": 1, "endian": "lsb", "polarity": "positive"}},
     "then": "get_decode_result",
-    "note": "Enable logic analyzer channels D0-D15 on the MHO98 ..."
+    "note": "Call the `setup` tools in order first: ...",
+    "setup": [
+      {"tool": "configure_logic_analyzer", "args": {"enabled": true, "pods": {"1": {"enabled": true, "threshold_v": 1.65}, "2": {"enabled": true, "threshold_v": 1.65}}}},
+      {"tool": "configure_timebase", "args": {"scale_s_per_div": 0.0002}},
+      {"tool": "configure_trigger", "args": {"type": "edge", "source": "D1", "slope": "falling", "sweep_mode": "normal"}}
+    ]
   },
   "applied": true,
   "frames_sent": 1234,
   "last_error": null,
   "uptime_s": 321,
   "wifi": {"mode": "sta", "ssid": "lab", "ip": "192.0.2.10"},
-  "version": "0.1.0"
+  "version": "0.1.1"
 }
 ```
 

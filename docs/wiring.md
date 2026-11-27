@@ -30,7 +30,8 @@
 ## オシロ側の設定
 
 - **ロジックアナライザ D0〜D15 を有効化**し、**しきい値を 1.65 V 前後**(3.3V CMOS)にする。
-  rigol-oscilloscope-mcp は現時点で LA の有効化・しきい値設定に対応していないので、**本体の前面パネルで行う**
+  rigol-oscilloscope-mcp なら `configure_logic_analyzer(enabled=true, pods={"1": {"enabled": true, "threshold_v": 1.65}, "2": {"enabled": true, "threshold_v": 1.65}})`。
+  この呼び出しは `GET /api/status` の `scope_hint.setup[0]` にそのまま入っている
 - GND は必ずESP32のGNDとプローブのGNDを接続する。USBでPCにつないだESP32とオシロのGNDが
   別経路でつながる点に注意(MHO98は非絶縁。ESP32はPCのUSBバス給電で使い、他の電源系と混ぜない)
 

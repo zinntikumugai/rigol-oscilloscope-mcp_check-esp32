@@ -6,8 +6,8 @@ use crate::lin;
 use serde::Serialize;
 use serde_json::{json, Value};
 
-pub const LA_NOTE: &str = "Enable logic analyzer channels D0-D15 on the MHO98 and set the LA threshold to ~1.65 V (3.3 V logic). \
-The rigol MCP server cannot configure the LA itself; do it on the scope front panel.";
+pub const LA_NOTE: &str = "Call the `setup` tools in order first: configure_logic_analyzer enables D0-D15 with both pod thresholds at \
+1.65 V (3.3 V logic), then a timebase that fits one frame and an edge trigger on the frame start. Then `tool` with `args`, then `then`.";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
@@ -132,8 +132,50 @@ pub fn expected(mode: &Mode) -> Value {
     }
 }
 
+/// Smallest 1-2-5 series value >= `ns`, in seconds. Parsed from a decimal literal so the JSON has no float noise.
+pub fn nice_scale_ns(ns: u64) -> f64 {
+    for exp in -9i32..=2 {
+        for m in [1u64, 2, 5] {
+            if m * 10u64.pow((exp + 9) as u32) >= ns {
+                return format!("{m}e{exp}").parse().unwrap();
+            }
+        }
+    }
+    500.0
+}
+
+/// rigol-oscilloscope-mcp calls that make one frame visible: LA on, timebase, edge trigger.
+fn setup(mode: &Mode) -> Value {
+    let per_div_ns = match mode {
+        Mode::Pwm(p) => 500_000_000 / u64::from(p.freq_hz), // two divisions per period
+        Mode::Parallel(p) => 1_000_000_000 / u64::from(p.clock_hz), // one value per division
+        _ => mode.frame_us() * 1000 / 4, // frame spans ~4 of the 10 divisions
+    };
+    let (source, slope) = match mode {
+        Mode::Uart(_) | Mode::Lin(_) => ("D1", "falling"), // start bit / break
+        Mode::I2c(_) => ("D3", "falling"),                 // SDA falls at START
+        Mode::Spi(_) => ("D6", "falling"),                 // CS asserted
+        Mode::Can(_) => ("D7", "falling"),                 // SOF
+        _ => ("D0", "rising"),
+    };
+    let pod = json!({"enabled": true, "threshold_v": 1.65});
+    json!([
+        {"tool": "configure_logic_analyzer", "args": {"enabled": true, "pods": {"1": pod, "2": pod}}},
+        {"tool": "configure_timebase", "args": {"scale_s_per_div": nice_scale_ns(per_div_ns)}},
+        {"tool": "configure_trigger", "args": {"type": "edge", "source": source, "slope": slope, "sweep_mode": "normal"}}
+    ])
+}
+
 /// Arguments for the rigol-oscilloscope-mcp tools that decode/measure this output.
 pub fn scope_hint(mode: &Mode) -> Value {
+    let mut hint = scope_tool(mode);
+    if let Some(obj) = hint.as_object_mut() {
+        obj.insert("setup".into(), setup(mode));
+    }
+    hint
+}
+
+fn scope_tool(mode: &Mode) -> Value {
     let decode = |protocol: &str, settings: Value| {
         json!({"tool": "configure_decode", "args": {"protocol": protocol, "bus": 1, "enabled": true, "event_table": true,
                "data_format": "hex", "settings": settings}, "then": "get_decode_result", "note": LA_NOTE})
@@ -220,6 +262,62 @@ mod tests {
             let m = Mode::Spi(Spi { mode, ..Spi::default() });
             assert_eq!(scope_hint(&m)["args"]["settings"]["clk_slope"], slope, "mode {mode}");
         }
+    }
+
+    fn scale(m: &Mode) -> f64 {
+        scope_hint(m)["setup"][1]["args"]["scale_s_per_div"].as_f64().unwrap()
+    }
+
+    #[test]
+    fn nice_scale_rounds_up_to_1_2_5() {
+        assert_eq!(nice_scale_ns(1_000), 1e-6);
+        assert_eq!(nice_scale_ns(3_000), 5e-6);
+        assert_eq!(nice_scale_ns(8_000), 1e-5);
+        assert_eq!(nice_scale_ns(117_500), 2e-4);
+        assert_eq!(nice_scale_ns(7_000_000), 1e-2);
+        assert_eq!(serde_json::to_string(&json!(nice_scale_ns(8_000))).unwrap(), "0.00001"); // no float noise
+    }
+
+    #[test]
+    fn setup_enables_la_then_timebase_then_trigger() {
+        for (name, src, slope) in [
+            ("pwm", "D0", "rising"), ("uart", "D1", "falling"), ("i2c", "D3", "falling"), ("spi", "D6", "falling"),
+            ("can", "D7", "falling"), ("lin", "D1", "falling"), ("parallel", "D0", "rising"),
+        ] {
+            let m = Mode::from_json(format!(r#"{{"mode":"{name}"}}"#).as_bytes()).unwrap();
+            let setup = &scope_hint(&m)["setup"];
+            assert_eq!(setup[0]["tool"], "configure_logic_analyzer", "{name}");
+            assert_eq!(setup[0]["args"]["enabled"], true);
+            for pod in ["1", "2"] {
+                assert_eq!(setup[0]["args"]["pods"][pod]["threshold_v"], 1.65);
+            }
+            assert_eq!(setup[1]["tool"], "configure_timebase", "{name}");
+            assert_eq!(setup[2]["tool"], "configure_trigger", "{name}");
+            assert_eq!(setup[2]["args"]["type"], "edge");
+            assert_eq!(setup[2]["args"]["source"], src, "{name}");
+            assert_eq!(setup[2]["args"]["slope"], slope, "{name}");
+            // one frame fits on the 10-division screen
+            assert!(scale(&m) * 10.0 * 1e6 >= m.frame_us() as f64, "{name}");
+        }
+        assert!(scope_hint(&Mode::Idle).is_null());
+        assert!(LA_NOTE.contains("configure_logic_analyzer"));
+    }
+
+    #[test]
+    fn default_timebases_match_mho98_measurements() {
+        // measured on the MHO98 (issue #3): spi 10 us, i2c 200 us, parallel 1 ms per div
+        assert_eq!(scale(&Mode::Spi(Spi::default())), 1e-5);
+        assert_eq!(scale(&Mode::I2c(I2c::default())), 2e-4);
+        assert_eq!(scale(&Mode::Parallel(Parallel::default())), 1e-3);
+        assert_eq!(scale(&Mode::Pwm(Pwm::default())), 5e-4);
+    }
+
+    #[test]
+    fn timebase_follows_params() {
+        let fast = scale(&Mode::Uart(Uart::default()));
+        let slow = scale(&Mode::Uart(Uart { baud: 9600, ..Uart::default() }));
+        assert!(slow > fast);
+        assert_eq!(scale(&Mode::Parallel(Parallel { clock_hz: 100 })), 1e-2);
     }
 
     #[test]

@@ -1078,7 +1078,7 @@ dependencies = [
 
 [[package]]
 name = "rigol-check"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "embuild",
@@ -1212,7 +1212,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sigcore"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",

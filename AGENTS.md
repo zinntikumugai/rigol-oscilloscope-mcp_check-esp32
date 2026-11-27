@@ -28,7 +28,7 @@ mise run smoke -- http://<ip>    # 稼働中の実機に対するスモークテ
 - **バージョンは厳密に固定する。** mise.toml のツール、espup の `--toolchain-version`、`ESP_IDF_VERSION`、`=` 付きのクレート。`stable` / `latest` は使わない。上げるときは最新の安定版にし、README のバージョン一覧も更新する
 - **TDD:** core/ を変えるときはテストを先に書く。firmware/ はホストでテストできないので、ロジックは core に寄せる
 - **ピン割当は2か所にある:** `core/src/pins.rs`(API とドキュメント用)と `firmware/src/gen.rs` / `main.rs`(実際の GPIO)。変えるときは両方と docs/wiring.md を一緒に直す
-- **パラメータ範囲や status の形を変えたら**、core/src/api.rs と docs/api.md も直す。`scope_hint` のキーは rigol-oscilloscope-mcp の `configure_decode` のスキーマに合わせる
+- **パラメータ範囲や status の形を変えたら**、core/src/api.rs と docs/api.md も直す。`scope_hint`(`setup` を含む)のキーは rigol-oscilloscope-mcp のツール(`configure_logic_analyzer` / `configure_timebase` / `configure_trigger` / `configure_decode` / `measure`)のスキーマに合わせる
 - 守るべき不変条件:
   - 1フレームはワイヤ上で 1 秒以内(モード切替は現在のフレームが終わるまで待つ)
   - `PUT /api/mode` は `applied` を待ってから返す
