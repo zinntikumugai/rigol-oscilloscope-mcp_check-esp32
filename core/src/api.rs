@@ -8,7 +8,7 @@ pub fn describe() -> Value {
         "name": "rigol-check signal generator (ESP32-S3)",
         "purpose": "Emits known test signals for verifying a RIGOL MHO98 logic analyzer and protocol decoder via rigol-oscilloscope-mcp. \
                     Exactly one mode runs at a time. GET /api/status tells what is on the wire now, the exact expected bytes, \
-                    and ready-made configure_decode arguments (scope_hint).",
+                    and ready-made rigol-oscilloscope-mcp calls (scope_hint: run `setup` in order, then `tool` with `args`).",
         "endpoints": [
             {"method": "GET", "path": "/api", "desc": "this document"},
             {"method": "GET", "path": "/api/status", "desc": "current mode, params, description, pins, expected bytes, scope_hint, last_error, wifi, applied (generator has switched to this mode), frames_sent (frames since the mode was set; parallel: clock cycles; pwm: always 0)"},
