@@ -271,11 +271,7 @@ impl Mode {
 
     pub fn validate(&self) -> Result<(), ApiError> {
         self.try_payload()?;
-        let us = self.frame_us();
-        if us > 1_000_000 {
-            return Err(ApiError::field("payload", format!("one frame would take {} ms on the wire", us / 1000),
-                "frames up to 1000 ms: shorten the payload or raise the bit rate"));
-        }
+        // Range checks first: the frame-length check below is derived from them (issue #4).
         match self {
             Mode::Idle => Ok(()),
             Mode::Pwm(p) => {
@@ -314,7 +310,13 @@ impl Mode {
                 range("interval_ms", l.interval_ms, 1, 10_000)
             }
             Mode::Parallel(p) => range("clock_hz", p.clock_hz, 1, 10_000),
+        }?;
+        let us = self.frame_us();
+        if us > 1_000_000 {
+            return Err(ApiError::field("payload", format!("one frame would take {} ms on the wire", us / 1000),
+                "frames up to 1000 ms: shorten the payload or raise the bit rate"));
         }
+        Ok(())
     }
 }
 
@@ -377,6 +379,15 @@ mod tests {
         // rigol-oscilloscope-mcp configure_decode requires LIN baud >= 2400
         assert!(m(r#"{"mode":"lin","params":{"baud":2000}}"#).is_err());
         assert!(m(r#"{"mode":"lin","params":{"baud":2400}}"#).is_ok());
+    }
+
+    #[test]
+    fn out_of_range_rate_reports_the_rate_not_the_frame_length() {
+        // issue #4: baud=1 must name `baud`, not the derived frame-length check on `payload`
+        let e = m(r#"{"mode":"uart","params":{"baud":1}}"#).unwrap_err();
+        assert_eq!(e.field.as_deref(), Some("baud"));
+        assert_eq!(m(r#"{"mode":"i2c","params":{"freq_hz":1}}"#).unwrap_err().field.as_deref(), Some("freq_hz"));
+        assert_eq!(m(r#"{"mode":"lin","params":{"baud":1}}"#).unwrap_err().field.as_deref(), Some("baud"));
     }
 
     #[test]
