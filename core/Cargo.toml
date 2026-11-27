@@ -1,6 +1,6 @@
 [package]
 name = "sigcore"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "Host-testable logic for the ESP32-S3 logic-analyzer test signal generator"
 

@@ -69,7 +69,7 @@
   "last_error": null,
   "uptime_s": 321,
   "wifi": {"mode": "sta", "ssid": "lab", "ip": "192.0.2.10"},
-  "version": "0.1.1"
+  "version": "0.1.2"
 }
 ```
 
