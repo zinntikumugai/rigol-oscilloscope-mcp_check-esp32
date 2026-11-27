@@ -41,6 +41,7 @@ fn main() -> Result<()> {
         can: p.can,
         d0: p.pins.gpio1,
         d1: p.pins.gpio2,
+        uart_rx: p.pins.gpio18,
         scl: p.pins.gpio4,
         sda: p.pins.gpio5,
         sclk: p.pins.gpio6,
