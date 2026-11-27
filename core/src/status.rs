@@ -152,7 +152,9 @@ pub fn scope_hint(mode: &Mode) -> Value {
         Mode::Can(c) => decode("can", json!({"source": "D7", "signal_type": "tx", "baud_bps": c.bitrate, "sample_point_percent": 80})),
         Mode::Lin(l) => decode("lin", json!({"source": "D1", "baud_bps": l.baud, "parity_enabled": true,
             "standard": if l.checksum == LinChecksum::Enhanced {"v2x"} else {"v1x"}})),
-        Mode::Parallel(_) => decode("parallel", json!({"clk_source": "D0", "clk_slope": "rising", "bus": "d15_d8", "endian": "msb", "polarity": "positive"})),
+        Mode::Parallel(_) => decode("parallel", json!({"clk_source": "D0", "clk_slope": "rising",
+            // MHO98: endian=msb makes the last-named channel the MSB (issue #2), so D15 = bit7
+            "bus": "d8_d15", "endian": "msb", "polarity": "positive"})),
     }
 }
 
@@ -218,6 +220,15 @@ mod tests {
             let m = Mode::Spi(Spi { mode, ..Spi::default() });
             assert_eq!(scope_hint(&m)["args"]["settings"]["clk_slope"], slope, "mode {mode}");
         }
+    }
+
+    #[test]
+    fn parallel_hint_makes_d15_the_msb() {
+        // MHO98 (measured, issue #2): endian=msb weights the *last*-named channel as MSB,
+        // so d15_d8+msb decodes bit-reversed. d8_d15+msb gives D15 = bit7.
+        let s = &scope_hint(&Mode::Parallel(Parallel::default()))["args"]["settings"];
+        assert_eq!(s["bus"], "d8_d15");
+        assert_eq!(s["endian"], "msb");
     }
 
     #[test]
