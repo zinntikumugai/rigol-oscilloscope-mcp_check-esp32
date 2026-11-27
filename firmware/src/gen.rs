@@ -7,7 +7,7 @@ use esp_idf_svc::hal::delay::{Ets, FreeRtos, TickType};
 use esp_idf_svc::hal::gpio::*;
 use esp_idf_svc::hal::ledc::{config::TimerConfig, LedcDriver, LedcTimerDriver, Resolution, CHANNEL0, TIMER0};
 use esp_idf_svc::hal::spi::{self, SpiDeviceDriver, SpiDriver, SPI2};
-use esp_idf_svc::hal::uart::{self, UartTxDriver, UART1};
+use esp_idf_svc::hal::uart::{self, UartDriver, UART1};
 use esp_idf_svc::hal::units::Hertz;
 use sigcore::mode::{LinChecksum, Parity};
 
@@ -22,6 +22,8 @@ pub struct Hw {
     pub can: can::CAN<'static>,
     pub d0: Gpio1<'static>,
     pub d1: Gpio2<'static>,
+    /// Dummy RX (unconnected), see sigcore::pins::UART_RX_DUMMY_GPIO
+    pub uart_rx: Gpio18<'static>,
     pub scl: Gpio4<'static>,
     pub sda: Gpio5<'static>,
     pub sclk: Gpio6<'static>,
@@ -70,7 +72,7 @@ fn frame_done(state: &State, gen: u32, ms: u32) -> bool {
     state.is_current(gen)
 }
 
-fn uart_driver<'d>(hw: &'d mut Hw, baud: u32, data_bits: u8, parity: Parity, stop_bits: u8) -> Result<UartTxDriver<'d>> {
+fn uart_driver<'d>(hw: &'d mut Hw, baud: u32, data_bits: u8, parity: Parity, stop_bits: u8) -> Result<UartDriver<'d>> {
     let mut cfg = uart::config::Config::new().baudrate(Hertz(baud)).data_bits(match data_bits {
         5 => uart::config::DataBits::DataBits5,
         6 => uart::config::DataBits::DataBits6,
@@ -84,18 +86,20 @@ fn uart_driver<'d>(hw: &'d mut Hw, baud: u32, data_bits: u8, parity: Parity, sto
     };
     cfg = cfg.stop_bits(if stop_bits == 2 { uart::config::StopBits::STOP2 } else { uart::config::StopBits::STOP1 });
     // SAFETY: the driver is dropped before the peripheral is used again (run_mode scope).
-    let (u, tx) = unsafe { (hw.uart.reborrow(), hw.d1.reborrow()) };
-    Ok(UartTxDriver::new(u, tx, None::<AnyInputPin>, None::<AnyOutputPin>, &cfg)?)
+    // Full driver with a dummy RX pin: UartTxDriver installs with a 0-byte RX buffer and ESP-IDF
+    // rejects that with ESP_FAIL (issue #1).
+    let (u, tx, rx) = unsafe { (hw.uart.reborrow(), hw.d1.reborrow(), hw.uart_rx.reborrow()) };
+    Ok(UartDriver::new(u, tx, rx, None::<AnyInputPin>, None::<AnyOutputPin>, &cfg)?)
 }
 
-fn uart_send(tx: &mut UartTxDriver, mut bytes: &[u8], baud: u32) -> Result<()> {
+fn uart_send(tx: &mut UartDriver, mut bytes: &[u8], baud: u32) -> Result<()> {
     // worst case 12 bits/byte (start + 8 + parity + 2 stop), plus margin
     let timeout = TickType::new_millis(bytes.len() as u64 * 12 * 1000 / u64::from(baud) + 100).ticks();
     while !bytes.is_empty() {
         let n = tx.write(bytes)?;
         bytes = &bytes[n..];
     }
-    tx.wait_done(timeout)?;
+    tx.wait_tx_done(timeout)?;
     Ok(())
 }
 

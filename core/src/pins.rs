@@ -27,6 +27,9 @@ pub const PAR_DATA: [Pin; 8] = [
     Pin { la: "D14", gpio: 14, signal: "parallel bit6" },
     Pin { la: "D15", gpio: 17, signal: "parallel bit7" },
 ];
+/// Unconnected dummy RX for the UART driver: esp-idf-hal's TX-only driver installs with a 0-byte
+/// RX buffer, which ESP-IDF rejects with ESP_FAIL (issue #1). Leave this pin unconnected.
+pub const UART_RX_DUMMY_GPIO: u8 = 18;
 /// Hold for 3 s while running to erase WiFi credentials (held at power-on it enters ROM download mode).
 pub const BOOT_BUTTON_GPIO: u8 = 0;
 
@@ -44,9 +47,12 @@ mod tests {
     fn la_channels_and_gpios_are_unique_and_safe() {
         let pins = all();
         let mut gpios: Vec<u8> = pins.iter().map(|p| p.gpio).collect();
+        gpios.push(UART_RX_DUMMY_GPIO);
+        gpios.push(BOOT_BUTTON_GPIO);
         gpios.sort();
         gpios.dedup();
-        assert_eq!(gpios.len(), pins.len(), "duplicate GPIO");
+        assert_eq!(gpios.len(), pins.len() + 2, "duplicate GPIO");
+        gpios.retain(|&g| g != BOOT_BUTTON_GPIO); // GPIO0 is the BOOT button by design
         // strapping, USB, UART0 console, octal flash/PSRAM pins must not be used
         for bad in [0, 3, 19, 20, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 43, 44, 45, 46] {
             assert!(!gpios.contains(&bad), "GPIO{bad} is reserved");
